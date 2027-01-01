@@ -1,10 +1,17 @@
-# Fichiers générés automatiquement par Python
+# Python : bytecode et environnement virtuel
 __pycache__/
 *.pyc
-# Environnement virtuel Python, s'il en existe un un jour
 .venv/
-# Fichiers de secrets locaux : à ne JAMAIS envoyer sur GitHub
+
+# Secrets locaux (modèle versionné : .env.example)
 .env
-# Rapports de Robot Framework et archives d'images : recréés à chaque fois
+
+# Artefacts générés : rapports Robot Framework et archives d'images Docker
 resultats/
 *.tar
+
+# Terraform : cache local, états (peuvent contenir des secrets) et valeurs propres à chaque poste
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars

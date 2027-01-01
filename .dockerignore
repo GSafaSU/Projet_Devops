@@ -1,10 +1,12 @@
+# Fichiers exclus du contexte de build Docker
 
-# Historique Git : inutile dans une image, et parfois lourd
+# Historique Git
 .git
-# Fichiers générés par Python, dans n'importe quel sous-dossier
+
+# Python : bytecode et environnement virtuel
 **/__pycache__
 **/*.pyc
-# Environnement virtuel Python local, s'il existe
 .venv
-# Secrets locaux : ne doivent JAMAIS finir dans une image
+
+# Secrets locaux : ne doivent jamais être intégrés à une image
 .env

@@ -1,6 +1,8 @@
-# La base de données : un disque persistant, un pod PostgreSQL et un nom stable sur le réseau
+# Base PostgreSQL : volume persistant, Deployment et Service interne.
+# Prérequis : Secret « db-secret » contenant la clé DB_PASSWORD.
 
-# 1. Le disque : une demande de 1 Go, que le cluster satisfait tout seul
+# --- Stockage ---
+# Volume provisionné dynamiquement par la StorageClass par défaut du cluster.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -11,13 +13,15 @@ spec:
     requests:
       storage: 1Gi
 ---
-# 2. PostgreSQL : un seul exemplaire, jamais deux en même temps sur le même disque
+# --- Deployment ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: db
 spec:
   replicas: 1
+  # Recreate : arrête l'ancien pod avant de lancer le nouveau, pour que deux instances
+  # de PostgreSQL n'écrivent jamais sur le même volume
   strategy:
     type: Recreate
   selector:
@@ -32,6 +36,8 @@ spec:
         - name: postgres
           image: postgres:18-alpine
           env:
+            # Ces variables ne servent qu'à l'initialisation d'un volume vide : modifier
+            # le Secret ensuite ne change pas le mot de passe de la base
             - name: POSTGRES_USER
               value: tasks
             - name: POSTGRES_DB
@@ -43,19 +49,23 @@ spec:
                   key: DB_PASSWORD
           ports:
             - containerPort: 5432
+          # Test par TCP (-h 127.0.0.1) : pendant l'initialisation, PostgreSQL n'écoute que
+          # sur son socket Unix, et un test par socket le déclarerait prêt trop tôt
           readinessProbe:
             exec:
               command: ["pg_isready", "-h", "127.0.0.1", "-U", "tasks", "-d", "tasks"]
             periodSeconds: 2
           volumeMounts:
             - name: data
+              # Depuis PostgreSQL 18, l'image attend le volume ici et non plus dans .../data
               mountPath: /var/lib/postgresql
       volumes:
         - name: data
           persistentVolumeClaim:
             claimName: pgdata
 ---
-# 3. Le Service : le nom « db », traduit en adresse IP par le DNS du cluster
+# --- Service ---
+# Accessible uniquement dans le cluster (ClusterIP), sous le nom DNS « db ».
 apiVersion: v1
 kind: Service
 metadata:

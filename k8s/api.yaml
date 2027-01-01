@@ -1,6 +1,7 @@
-# L'API : trois copies de l'image publiée par la CI, derrière un seul point d'entrée
+# API de gestion de tâches : Deployment (3 réplicas) et Service NodePort.
+# Prérequis : Secret « db-secret » contenant la clé DB_PASSWORD.
 
-# 1. Le Deployment : l'état voulu, que Kubernetes maintient en permanence
+# --- Deployment ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -15,14 +16,17 @@ spec:
       labels:
         app: api
     spec:
-      # Pas de variables automatiques du type DB_PORT=tcp://… : l'API les prendrait pour les siennes
+      # Le Service « db » ferait injecter DB_PORT=tcp://<ip>:5432 dans les pods, en conflit
+      # avec la variable DB_PORT lue par l'API, qui attend un entier
       enableServiceLinks: false
       containers:
         - name: api
+          # Tag = SHA court du commit publié par la CI : version figée et traçable
           image: ghcr.io/gsafasu/projet_devops:c6ce1ab
           ports:
             - containerPort: 8000
           env:
+            # Nom DNS du Service de la base (k8s/db.yaml)
             - name: DB_HOST
               value: db
             - name: DB_PASSWORD
@@ -30,24 +34,26 @@ spec:
                 secretKeyRef:
                   name: db-secret
                   key: DB_PASSWORD
-          # « Es-tu vivant ? » En cas d'échecs répétés, le conteneur est redémarré
+          # Liveness : des échecs répétés entraînent le redémarrage du conteneur
           livenessProbe:
             httpGet:
               path: /health
               port: 8000
-          # « Es-tu prêt ? » Sinon, le pod est retiré du Service, sans redémarrage
+          # Readiness : en cas d'échec, le pod ne reçoit plus de trafic mais n'est pas redémarré
           readinessProbe:
             httpGet:
               path: /ready
               port: 8000
             periodSeconds: 2
 ---
-# 2. Le Service : répartit les requêtes entre les pods prêts, joignable depuis ton PC
+# --- Service ---
+# Répartit les requêtes entre les pods prêts ; exposé sur le port 30080 des nœuds,
+# lui-même publié sur la machine hôte par kind-config.yaml.
 apiVersion: v1
 kind: Service
 metadata:
   name: api
-  #L'étiquette qui permet au ServiceMonitor de retrouver ce Service
+  # Label sélectionné par monitoring/api-servicemonitor.yaml
   labels:
     app: api
 spec:
@@ -55,7 +61,7 @@ spec:
   selector:
     app: api
   ports:
-     #Un nom de port, que le ServiceMonitor désigne
+    # Port référencé par son nom dans le ServiceMonitor
     - name: http
       port: 8000
       targetPort: 8000

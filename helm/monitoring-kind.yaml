@@ -1,9 +1,16 @@
+# Valeurs Helm du chart kube-prometheus-stack, adaptées à un cluster Kind.
+# Release « monitoring », namespace « monitoring ».
+
+# Identifiants lus dans le Secret « grafana-admin », à créer avant l'installation :
+# aucun mot de passe n'est versionné
 grafana:
   admin:
     existingSecret: grafana-admin
     userKey: admin-user
     passwordKey: admin-password
 
+# Composants du cluster que Kind n'expose que sur l'adresse locale du nœud : Prometheus
+# ne peut pas les interroger, et leur supervision produirait de fausses alertes
 kubeControllerManager:
   enabled: false
 kubeScheduler:
