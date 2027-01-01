@@ -1,19 +1,18 @@
-# Dit à Prometheus de lire /metrics sur chaque pod qui se trouve derrière le Service « api »
+# Déclare l'API comme cible de Prometheus : /metrics est collecté sur chaque pod du Service « api »
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
   name: api
   labels:
-    # Le Prometheus installé par Helm ne prend que les objets qui portent
-    # l'étiquette release de son installation, ici « monitoring »
+    # Label requis : Prometheus ne prend en compte que les objets de sa release Helm
     release: monitoring
 spec:
-  # Les Services qui portent cette étiquette : le Service « api »
+  # Cible les Services portant ce label (k8s/api.yaml)
   selector:
     matchLabels:
       app: api
   endpoints:
-    # Le port nommé « http » du Service
+    # Nom du port déclaré dans le Service
     - port: http
       path: /metrics
       interval: 15s

@@ -1,4 +1,6 @@
-# Le pipeline CI/CD : GitHub l'exécute à chaque push sur main et à chaque pull request
+# Pipeline CI/CD : build -> test + scan (en parallèle) -> publish.
+# L'image est construite une seule fois : celle qui est publiée est exactement celle qui a
+# été testée et analysée.
 name: CI
 
 on:
@@ -6,13 +8,13 @@ on:
     branches: [main]
   pull_request:
 
-# Par défaut, le jeton de GitHub ne peut que lire le dépôt ; publish demandera davantage
+# Moindre privilège : GITHUB_TOKEN en lecture seule ; seul le job publish étend ses droits
 permissions:
   contents: read
 
 jobs:
 
-  # Job 1 : construire l'image une seule fois, puis la transmettre aux autres jobs
+  # Construit l'image et la transmet aux autres jobs sous forme d'artefact
   build:
     runs-on: ubuntu-24.04
     steps:
@@ -31,7 +33,7 @@ jobs:
           path: image.tar
           retention-days: 1
 
-  # Job 2 : cette image, déployée avec tes manifestes, passe-t-elle les tests d'acceptation ?
+  # Déploie l'image dans un cluster Kind éphémère et exécute les tests d'acceptation
   test:
     needs: build
     runs-on: ubuntu-24.04
@@ -45,7 +47,8 @@ jobs:
         with:
           name: image
 
-      - name: Installer Kind et kubectl, en versions fixées et vérifiées
+      # Versions figées et sommes SHA-256 vérifiées : builds reproductibles, binaires intègres
+      - name: Installer Kind et kubectl
         run: |
           curl -fsSLO https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
           curl -fsSLO https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64.sha256sum
@@ -57,17 +60,18 @@ jobs:
           sudo mv kind-linux-amd64 /usr/local/bin/kind
           sudo mv kubectl /usr/local/bin/kubectl
 
-      - name: Créer un cluster jetable, avec la configuration de ton PC
+      - name: Créer un cluster Kind éphémère
         run: kind create cluster --name tp-devops --config kind-config.yaml --wait 120s
 
       - name: Charger l'image dans les nœuds du cluster
         run: kind load image-archive image.tar --name tp-devops
 
-      - name: Déployer l'application avec tes manifestes
+      - name: Déployer l'application avec les manifestes du dépôt
         run: |
+          # Mot de passe factice : le cluster est détruit avec le runner
           kubectl create secret generic db-secret --from-literal=DB_PASSWORD=mot-de-passe-de-test
           kubectl apply -f k8s/db.yaml
-          # api.yaml tel quel, sauf l'image : celle qu'on vient de construire
+          # Remplace l'image de ghcr.io par celle construite dans ce pipeline
           sed 's|image: .*|image: tp-devops-api:ci|' k8s/api.yaml | kubectl apply -f -
           kubectl rollout status deployment/db --timeout=180s
           kubectl rollout status deployment/api --timeout=180s
@@ -99,7 +103,7 @@ jobs:
           kubectl logs -l app=api --prefix --tail=50
           kubectl logs deployment/db --tail=50
   
-  # Job 3 : l'image contient-elle une faille grave, qu'une mise à jour corrigerait ?
+  # Échoue si l'image contient une vulnérabilité HIGH ou CRITICAL pour laquelle un correctif existe
   scan:
     needs : build
     runs-on: ubuntu-24.04
@@ -109,13 +113,14 @@ jobs:
         with:
           name: image
         
+      # Trivy est épinglé par digest : un tag peut être réécrit, pas un digest
       - name: Analyser l'archive avec Trivy
         run: |
           docker run --rm -v "$PWD/image.tar:/image.tar:ro" \
             aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c \
             image --input /image.tar --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
   
-  # Job 4 : publier exactement l'image testée et analysée, si tout est vert, et seulement sur main
+  # Publie l'image sur ghcr.io, sur main uniquement et si test et scan ont réussi
   publish:
     needs: [test, scan]
     if: github.ref == 'refs/heads/main'
@@ -136,6 +141,7 @@ jobs:
 
       - name: Étiqueter l'image testée et la publier
         run: |
+          # ${VAR,,} : minuscules, exigées par le registre ; ${VAR::7} : SHA court du commit
           docker load -i image.tar
           IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA::7}"
           docker tag tp-devops-api:ci "$IMAGE"

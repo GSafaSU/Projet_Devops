@@ -1,4 +1,4 @@
-"""API « cobaye » du TP DevOps : une mini liste de tâches stockée dans PostgreSQL."""
+"""API de gestion de tâches (FastAPI), avec stockage dans PostgreSQL."""
 import os
 import socket
 
@@ -8,8 +8,8 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from psycopg.rows import dict_row
 from pydantic import BaseModel
 
-# --- Configuration : lue dans les variables d'environnement ---------------
-# Les valeurs après la virgule sont des valeurs par défaut (développement).
+# --- Configuration ---
+# Lue dans les variables d'environnement ; valeurs par défaut pour le développement local.
 APP_VERSION = os.getenv("APP_VERSION", "dev")
 DB_CONFIG = {
     "host": os.getenv("DB_HOST", "localhost"),
@@ -17,24 +17,27 @@ DB_CONFIG = {
     "dbname": os.getenv("DB_NAME", "tasks"),
     "user": os.getenv("DB_USER", "tasks"),
     "password": os.getenv("DB_PASSWORD", "tasks"),
-    "connect_timeout": 3,
+    "connect_timeout": 3,  # secondes : échoue vite si la base est injoignable
 }
 
 app = FastAPI(title="TP DevOps - API de tâches", version=APP_VERSION)
 
-# Mesures pour Prometheus : nombre et durée des requêtes, publiés sur /metrics
+# Expose le nombre et la durée des requêtes HTTP sur /metrics, au format Prometheus.
+# /metrics est exclu des mesures pour ne pas compter les collectes elles-mêmes.
 Instrumentator(excluded_handlers=["/metrics"]).instrument(app).expose(app)
 
+# Évite de relancer le CREATE TABLE à chaque requête (état propre à chaque processus)
 table_prete = False
 
 
+# Corps attendu par POST /tasks ; FastAPI répond 422 s'il est invalide
 class NouvelleTache(BaseModel):
     title: str
 
 
-# --- Accès à la base ---------------------------------------------------------
+# --- Accès à la base de données ---
 def connexion():
-    """Ouvre une connexion à PostgreSQL, ou répond 503 si la base est injoignable."""
+    """Ouvre une connexion à PostgreSQL ; lève une erreur HTTP 503 si la base est injoignable."""
     try:
         return psycopg.connect(**DB_CONFIG, row_factory=dict_row)
     except psycopg.OperationalError as erreur:
@@ -46,7 +49,7 @@ def connexion():
 
 
 def connexion_avec_table():
-    """Comme connexion(), mais crée la table 'tasks' la première fois."""
+    """Ouvre une connexion et crée la table 'tasks' au premier appel si elle n'existe pas."""
     global table_prete
     conn = connexion()
     if not table_prete:
@@ -61,9 +64,12 @@ def connexion_avec_table():
     return conn
 
 
-# --- Routes de l'API -----------------------------------------------------------
+# --- Routes ---
+# Utilisée avec « with », une connexion psycopg est validée (commit) puis fermée en sortie
+# de bloc, ou annulée (rollback) en cas d'exception.
 @app.get("/")
 def accueil():
+    # hostname = nom du pod : permet d'observer la répartition de charge entre réplicas
     return {
         "message": "Bonjour depuis l'API du TP DevOps, version Kubernetes !",
         "version": APP_VERSION,
@@ -73,13 +79,15 @@ def accueil():
 
 @app.get("/health")
 def health():
-    # « Le processus est-il vivant ? » Ne dépend volontairement PAS de la base.
+    # Sonde liveness. Ne teste volontairement pas la base : une panne de PostgreSQL
+    # ne doit pas provoquer le redémarrage des pods de l'API.
     return {"status": "ok"}
 
 
 @app.get("/ready")
 def ready():
-    # « Es-tu prêt à servir ? » Vérifie que la base répond.
+    # Sonde readiness : répond 503 tant que la base est injoignable, ce qui retire
+    # le pod du Service sans le redémarrer.
     with connexion() as conn:
         conn.execute("SELECT 1")
     return {"status": "ready"}
@@ -94,6 +102,7 @@ def lister_taches():
 @app.post("/tasks", status_code=201)
 def creer_tache(tache: NouvelleTache):
     with connexion_avec_table() as conn:
+        # Requête paramétrée (%s) : protège contre les injections SQL
         return conn.execute(
             "INSERT INTO tasks (title) VALUES (%s) RETURNING id, title, done",
             (tache.title,),

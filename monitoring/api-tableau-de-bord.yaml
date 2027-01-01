@@ -1,10 +1,11 @@
-# Le tableau de bord de l'API, décrit en JSON : Grafana le charge tout seul
+# Tableau de bord Grafana de l'API, versionné avec le code (dashboard as code).
+# Panneaux : trafic par route, taux d'erreurs 5xx, latence p95, réplicas voulus et prêts.
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: tableau-de-bord-api
   labels:
-    # Grafana charge chaque ConfigMap qui porte cette étiquette, dans tous les namespaces
+    # Label détecté par le sidecar de Grafana, qui importe le tableau de bord automatiquement
     grafana_dashboard: "1"
 data:
   tp-devops-api.json: |

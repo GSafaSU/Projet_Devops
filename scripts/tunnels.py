@@ -1,11 +1,15 @@
-"""Ouvre les interfaces de la supervision sur le PC, et les garde ouvertes.
+"""Donne accès en local aux interfaces de supervision (Prometheus, Grafana, Alertmanager).
 
+Ouvre un « kubectl port-forward » par service et relance ceux qui s'interrompent.
+
+Prérequis : kubectl configuré sur le cluster, pile de supervision installée par Helm
+(release « monitoring », namespace « monitoring »).
 Usage : python3 scripts/tunnels.py   (Ctrl+C ferme tous les tunnels)
 """
 import subprocess
 import time
 
-# Nom affiché : (Service du namespace monitoring, port du PC:port du Service)
+# Nom affiché : (Service Kubernetes, « port local:port du Service »)
 TUNNELS = {
     "Prometheus": ("svc/monitoring-kube-prometheus-prometheus", "9090:9090"),
     "Grafana": ("svc/monitoring-grafana", "3000:80"),
@@ -13,13 +17,14 @@ TUNNELS = {
 }
 
 def ouvrir(service, ports):
-    """Lance kubectl port-forward en arrière-plan ; seules ses erreurs s'affichent."""
+    """Lance un port-forward en arrière-plan et retourne son processus (stderr reste affiché)."""
     return subprocess.Popen(
         ["kubectl", "port-forward", "-n", "monitoring", service, ports],
         stdout=subprocess.DEVNULL,
     )
 
 def main():
+    """Ouvre tous les tunnels et les surveille jusqu'à l'interruption par Ctrl+C."""
     processus = {}
     for nom, (service, ports) in TUNNELS.items():
         processus[nom] = ouvrir(service, ports)
@@ -29,7 +34,7 @@ def main():
         while True:
             time.sleep(2)
             for nom, p in processus.items():
-                if p.poll() is not None: # ce tunnel s'est arrêté : on le rouvre
+                if p.poll() is not None:  # processus terminé : tunnel à rouvrir
                      print(f"{nom} : tunnel coupé, réouverture")
                      processus[nom] = ouvrir(*TUNNELS[nom])
     except KeyboardInterrupt:

@@ -1,16 +1,16 @@
-# Les règles d'alerte de l'API, que Prometheus évalue en continu
+# Règles d'alerte de l'API, évaluées par Prometheus et transmises à Alertmanager
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
   name: api-alertes
   labels:
-    # Même étiquette que le ServiceMonitor : sans elle, Prometheus ignore ces règles
+    # Label requis : Prometheus ne charge que les règles de sa release Helm
     release: monitoring
 spec:
   groups:
     - name: tp-devops
       rules:
-        # Kubernetes ne compte plus aucun pod de l'API prêt : le service est coupé
+        # Indisponibilité totale : aucun réplica de l'API n'est disponible
         - alert: APIAucunPodPret
           expr: kube_deployment_status_replicas_available{namespace="default", deployment="api"} == 0
           for: 1m
@@ -19,8 +19,8 @@ spec:
           annotations:
             summary: "Aucun pod de l'API n'est prêt depuis 1 minute : le service est coupé"
 
-        # Les pods sont prêts, mais plus de 5 % des requêtes (hors sondes de
-        # Kubernetes) finissent en erreur serveur
+        # Service dégradé : plus de 5 % de réponses 5xx. Les sondes /health et /ready sont
+        # exclues, car leur trafic régulier fausserait le taux
         - alert: TauxErreursEleve
           expr: |
             sum(rate(http_requests_total{job="api", status="5xx", handler!~"/health|/ready"}[1m]))

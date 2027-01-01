@@ -1,12 +1,14 @@
 *** Settings ***
-Documentation     Tests d'acceptation de l'API du TP : on la teste de l'extérieur, comme un utilisateur.
+Documentation     Tests d'acceptation de l'API : vérifient le déploiement de l'extérieur, par HTTP.
+...               Prérequis : application déployée et joignable à ${ADRESSE}.
+...               Usage : robot --outputdir resultats tests/
 Library           RequestsLibrary
 Library           String
 Suite Setup       Attendre que l'API soit prête
 
 
 *** Variables ***
-# Adresse par défaut : le Service de l'API dans le cluster Kind
+# NodePort du Service « api » ; autre cible possible avec : robot --variable ADRESSE:<url> tests/
 ${ADRESSE}        http://localhost:30080
 
 
@@ -20,6 +22,7 @@ L'API est prête et joint sa base
     Should Be Equal    ${reponse.json()}[status]    ready
 
 Une tâche créée apparaît dans la liste
+    # Titre unique : le test reste valable même si la base contient déjà des tâches
     ${suffixe}=    Generate Random String    8
     ${titre}=    Set Variable    Test Robot ${suffixe}
     ${corps}=    Create Dictionary    title=${titre}
